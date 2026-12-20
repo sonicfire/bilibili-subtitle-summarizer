@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>B站字幕提取与 AI 总结助手</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">B</div>
+        <div>
+          <h1 class="brand-title">B站字幕提取与总结助手</h1>
+          <p class="brand-sub">原生字幕优先 · 按需下载音频转文字 · AI 结构化总结与保存</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="mode-switcher" role="tablist">
+          <button id="navSingle" class="mode-tab active" role="tab">单视频提取</button>
+          <button id="navUpBatch" class="mode-tab" role="tab">UP主批量提取</button>
+        </div>
+        <button id="btnBiliBadge" class="status-pill" title="点击配置 B 站扫码登录或 Cookie">
+          <span class="dot" id="biliDot"></span>
+          <span id="biliStatusText">检查登录态...</span>
+        </button>
+        <button id="btnLlmBadge" class="status-pill" title="点击配置 AI 总结大模型">
+          <span class="dot" id="llmDot"></span>
+          <span id="llmStatusText">未配置模型</span>
+        </button>
+        <button id="btnHistory" class="btn btn-ghost">
+          已保存 <span id="savedCount" class="badge-count">0</span>
+        </button>
+        <button id="btnSettings" class="btn btn-outline">设置</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== 视图一：单视频提取 ==================== -->
+    <div id="viewSingle" class="view-section">
+    <!-- 输入与主操作区 -->
+    <section class="hero-card">
+      <div class="input-row">
+        <div class="input-wrap">
+          <input
+            id="videoInput"
+            type="text"
+            placeholder="输入 B 站 BV 号、AV 号、视频链接或分享文案（例如：BV1xx411c7mD）"
+            autocomplete="off"
+          />
+          <button id="btnClearInput" class="input-clear hidden" title="清空输入">&times;</button>
+        </div>
+        <button id="btnExtract" class="btn btn-primary btn-lg">
+          <span class="btn-icon">&#9654;</span> 提取字幕
+        </button>
+        <button id="btnTranscribe" class="btn btn-secondary btn-lg" title="无原生字幕或需要语音重新识别时使用">
+          <span class="btn-icon">&#9835;</span> 下载转文字
+        </button>
+      </div>
+      <div class="input-hints">
+        <span>支持格式：<code>BV1...</code> / <code>av12345</code> / 完整链接 / <code>b23.tv</code> 短链 / App 分享文案</span>
+        <span class="hint-sep">·</span>
+        <span>默认优先提取 B 站 CC / AI 原生字幕（秒级），无字幕时可一键点击「下载转文字」</span>
+      </div>
+    </section>
+
+    <!-- 提示条（如未登录或无原生字幕时的引导） -->
+    <section id="noticeBanner" class="notice-banner hidden">
+      <div class="notice-content">
+        <strong id="noticeTitle">提示</strong>
+        <p id="noticeText"></p>
+      </div>
+      <div id="noticeActions" class="notice-actions"></div>
+    </section>
+
+    <!-- 下载转文字实时进度面板 -->
+    <section id="transcribePanel" class="progress-card hidden">
+      <div class="progress-head">
+        <div>
+          <span class="progress-tag" id="transcribeStage">准备中</span>
+          <span class="progress-msg" id="transcribeMsg">正在初始化任务...</span>
+        </div>
+        <div class="progress-right">
+          <span class="progress-pct" id="transcribePct">0%</span>
+          <button id="btnCancelTranscribe" class="btn btn-danger-ghost btn-sm">取消任务</button>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-bar" id="transcribeBar" style="width: 0%"></div>
+      </div>
+      <div id="transcribeLiveBox" class="live-preview hidden">
+        <div class="live-label">实时转写预览</div>
+        <div id="transcribeLiveLines" class="live-lines"></div>
+      </div>
+    </section>
+
+    <!-- 视频元信息卡片 -->
+    <section id="videoCard" class="video-card hidden">
+      <img id="videoCover" class="video-cover" src="" alt="视频封面" referrerpolicy="no-referrer" />
+      <div class="video-meta">
+        <div class="video-title-row">
+          <a id="videoTitle" class="video-title" href="#" target="_blank" rel="noopener noreferrer"></a>
+        </div>
+        <div class="video-tags">
+          <span class="meta-chip" id="videoAuthor"></span>
+          <span class="meta-chip" id="videoBvid"></span>
+          <span class="meta-chip" id="videoDuration"></span>
+          <span class="meta-chip meta-chip-accent hidden" id="videoSource"></span>
+        </div>
+        <div id="pageSelectorWrap" class="page-selector hidden">
+          <label for="pageSelect">分 P 切换：</label>
+          <select id="pageSelect"></select>
+        </div>
+      </div>
+    </section>
+
+    <!-- 双栏工作区：左字幕 / 右总结保存 -->
+    <section class="workspace">
+      <!-- 左栏：字幕区 -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2>视频字幕</h2>
+            <span id="subtitleStats" class="muted-text">等待提取</span>
+          </div>
+          <div class="panel-tools">
+            <select id="trackSelect" class="select-sm hidden" title="切换字幕语言轨道"></select>
+            <div class="seg-control">
+              <button id="btnViewTimed" class="seg-btn active">时间戳</button>
+              <button id="btnViewPlain" class="seg-btn">纯文本</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-subbar">
+          <div class="search-wrap">
+            <input id="subtitleSearch" type="text" placeholder="搜索字幕关键词..." />
+            <span id="searchCount" class="search-count hidden"></span>
+          </div>
+          <div class="tool-buttons">
+            <button id="btnCopySubtitle" class="btn btn-ghost btn-sm" disabled>复制</button>
+            <button id="btnExportSrt" class="btn btn-ghost btn-sm" disabled>导出 SRT</button>
+            <button id="btnExportTxt" class="btn btn-ghost btn-sm" disabled>导出 TXT</button>
+          </div>
+        </div>
+
+        <div id="subtitleBody" class="panel-body subtitle-body">
+          <div class="empty-state">
+            <div class="empty-icon">&#128196;</div>
+            <p>输入 B 站视频 ID 后点击 <strong>提取字幕</strong></p>
+            <p class="empty-sub">支持原生 CC/AI 字幕直取；若无字幕，点击 <strong>下载转文字</strong> 即可识别</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右栏：AI 总结与保存区 -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2>AI 总结与保存</h2>
+            <span id="summaryStatus" class="muted-text">就绪</span>
+          </div>
+          <div class="panel-tools">
+            <div class="seg-control">
+              <button id="btnSummaryPreview" class="seg-btn active">预览</button>
+              <button id="btnSummaryEdit" class="seg-btn">编辑</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-subbar summary-controls">
+          <select id="templateSelect" class="select-sm" title="选择总结风格">
+            <option value="detailed">深度结构化总结</option>
+            <option value="concise">极简要点速览</option>
+            <option value="study">学习笔记 / 知识点拆解</option>
+            <option value="custom">自定义 Prompt</option>
+          </select>
+          <div class="tool-buttons">
+            <button id="btnSummarize" class="btn btn-outline btn-sm" disabled>AI 总结</button>
+            <button id="btnSummarizeSave" class="btn btn-primary btn-sm" disabled>总结并保存</button>
+            <button id="btnSaveOnly" class="btn btn-secondary btn-sm" disabled>保存笔记</button>
+          </div>
+        </div>
+
+        <div id="customPromptWrap" class="custom-prompt-wrap hidden">
+          <textarea
+            id="customPromptInput"
+            rows="3"
+            placeholder="输入你的自定义总结提示词，例如：请提炼视频中提到的所有工具清单和优缺点对比..."
+          ></textarea>
+        </div>
+
+        <div class="save-options-bar">
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkIncludeTranscript" checked />
+            <span>Markdown 附带完整字幕</span>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkSaveSrt" />
+            <span>同时保存 .srt</span>
+          </label>
+          <button id="btnCopySummary" class="btn btn-ghost btn-xs" disabled>复制总结</button>
+        </div>
+
+        <div id="savedToastBar" class="saved-bar hidden">
+          <span id="savedPathText"></span>
+          <button id="btnOpenSaveDirInline" class="btn btn-ghost btn-xs">打开文件夹</button>
+        </div>
+
+        <div id="summaryBody" class="panel-body summary-body">
+          <div id="summaryPreview" class="markdown-body">
+            <div class="empty-state">
+              <div class="empty-icon">&#10024;</div>
+              <p>获取字幕后，点击 <strong>AI 总结</strong> 或 <strong>总结并保存</strong></p>
+              <p class="empty-sub">即使暂不总结，也可点击 <strong>保存笔记</strong> 将字幕整理为 Markdown 保存到本地</p>
+            </div>
+          </div>
+          <textarea
+            id="summaryEditor"
+            class="summary-editor hidden"
+            placeholder="这里可自由编辑 AI 总结或手动补充笔记，再点击「保存笔记」写入本地 Markdown 文件..."
+          ></textarea>
+        </div>
+      </div>
+    </section>
+    </div>
+
+    <!-- ==================== 视图二：UP 主批量提取 ==================== -->
+    <div id="viewUpBatch" class="view-section hidden">
+      <!-- UP 主搜索栏 -->
+      <section class="hero-card">
+        <div class="input-row">
+          <div class="input-wrap">
+            <input
+              id="upInput"
+              type="text"
+              placeholder="输入 UP 主昵称、UID 或主页链接（例如：影视飓风 / 946974 / space.bilibili.com/946974）"
+              autocomplete="off"
+            />
+            <button id="btnClearUpInput" class="input-clear hidden" title="清空输入">&times;</button>
+          </div>
+          <button id="btnSearchUp" class="btn btn-primary btn-lg">
+            <span class="btn-icon">&#128269;</span> 搜索 UP 主
+          </button>
+        </div>
+        <div class="up-fetch-filters">
+          <label class="inline-field">
+            <span>拉取数量</span>
+            <select id="upMaxCount" class="select-sm">
+              <option value="0" selected>全部视频</option>
+              <option value="20">最新 20 个</option>
+              <option value="50">最新 50 个</option>
+              <option value="100">最新 100 个</option>
+              <option value="200">最新 200 个</option>
+            </select>
+          </label>
+          <label class="inline-field">
+            <span>排序方式</span>
+            <select id="upOrder" class="select-sm">
+              <option value="pubdate" selected>最新发布</option>
+              <option value="click">最多播放</option>
+              <option value="stow">最多收藏</option>
+            </select>
+          </label>
+          <label class="inline-field flex-1">
+            <span>投稿标题关键词（可选）</span>
+            <input id="upVideoKeyword" type="text" class="input-sm" placeholder="仅拉取标题包含该关键词的视频（留空拉全部）" />
+          </label>
+        </div>
+      </section>
+
+      <!-- UP 主提示条 -->
+      <section id="upNoticeBanner" class="notice-banner hidden">
+        <div class="notice-content">
+          <strong id="upNoticeTitle">提示</strong>
+          <p id="upNoticeText"></p>
+        </div>
+        <div id="upNoticeActions" class="notice-actions"></div>
+      </section>
+
+      <!-- 候选 UP 主搜索结果 -->
+      <section id="upCandidatesCard" class="section-card hidden">
+        <div class="section-card-head">
+          <h3>请选择目标 UP 主</h3>
+          <span id="upCandidatesCount" class="muted-text"></span>
+        </div>
+        <div id="upCandidatesGrid" class="up-grid"></div>
+      </section>
+
+      <!-- 当前已选 UP 主信息 + 视频拉取进度 -->
+      <section id="selectedUpCard" class="video-card hidden">
+        <img id="upAvatar" class="up-avatar" src="" alt="UP主头像" referrerpolicy="no-referrer" />
+        <div class="video-meta">
+          <div class="up-header-row">
+            <a id="upNameLink" class="video-title" href="#" target="_blank" rel="noopener noreferrer"></a>
+            <div class="up-header-btns">
+              <button id="btnRefetchUpVideos" class="btn btn-outline btn-sm">重新拉取视频</button>
+              <button id="btnCancelUpFetch" class="btn btn-danger-ghost btn-sm hidden">停止拉取</button>
+            </div>
+          </div>
+          <div class="video-tags">
+            <span class="meta-chip" id="upMidChip"></span>
+            <span class="meta-chip" id="upFansChip"></span>
+            <span class="meta-chip" id="upTotalChip"></span>
+          </div>
+          <p id="upSignText" class="up-sign"></p>
+          <div id="upFetchProgressWrap" class="up-fetch-progress hidden">
+            <div class="progress-head compact">
+              <span id="upFetchMsg" class="progress-msg">正在拉取视频列表...</span>
+              <span id="upFetchPct" class="progress-pct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="upFetchBar" class="progress-bar" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 批量提取与指定保存目录控制面板 -->
+      <section id="batchConfigCard" class="section-card hidden">
+        <div class="section-card-head">
+          <h3>批量提取配置与保存目录</h3>
+          <span id="batchSelectedBadge" class="meta-chip meta-chip-accent">已选 0 个视频</span>
+        </div>
+
+        <div class="batch-dir-row">
+          <label for="batchSaveDir">指定保存目录</label>
+          <div class="batch-dir-input-wrap">
+            <input id="batchSaveDir" type="text" placeholder="输入或选择本地保存目录，例如 D:\B站笔记\影视飓风" />
+            <button id="btnPickBatchDir" class="btn btn-outline btn-sm">浏览目录</button>
+            <button id="btnOpenBatchDir" class="btn btn-ghost btn-sm">打开目录</button>
+          </div>
+        </div>
+
+        <div class="batch-mode-grid" role="radiogroup" aria-label="批量处理模式">
+          <label class="mode-option">
+            <input type="radio" name="batchMode" value="subtitle_first_fallback" checked />
+            <div class="mode-option-card">
+              <div class="mode-option-title">字幕优先，无字幕自动下载转文字 <span class="rec-tag">推荐</span></div>
+              <div class="mode-option-desc">优先直取 B 站原生 CC/AI 字幕；遇到无字幕视频自动下载音频并转文字</div>
+            </div>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="batchMode" value="subtitle_only" />
+            <div class="mode-option-card">
+              <div class="mode-option-title">仅提取 B 站原生字幕</div>
+              <div class="mode-option-desc">极速批量获取原生字幕；无字幕视频标记跳过，结束后可一键转文字</div>
+            </div>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="batchMode" value="transcribe_all" />
+            <div class="mode-option-card">
+              <div class="mode-option-title">全部下载音频并转文字</div>
+              <div class="mode-option-desc">所有选中视频均下载音频并通过本地 Whisper / 云端 ASR 识别文字</div>
+            </div>
+          </label>
+        </div>
+
+        <div class="batch-extra-options">
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkBatchSkipExisting" checked />
+            <span>跳过目录中已存在的 BV 号（断点续传）</span>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkBatchSaveSrt" />
+            <span>同时保存 .srt 字幕</span>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkBatchIncludeTranscript" checked />
+            <span>Markdown 附带完整字幕</span>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkBatchSummarize" />
+            <span>同时为每个视频生成 AI 总结</span>
+          </label>
+          <select id="batchTemplateSelect" class="select-sm hidden">
+            <option value="detailed">深度结构化总结</option>
+            <option value="concise">极简要点速览</option>
+            <option value="study">学习笔记 / 知识点拆解</option>
+          </select>
+        </div>
+
+        <div class="batch-action-bar">
+          <button id="btnStartBatch" class="btn btn-primary btn-lg">开始批量提取与保存</button>
+          <button id="btnCancelBatch" class="btn btn-danger-ghost btn-lg hidden">停止批量任务</button>
+          <button id="btnRetryNoSubAsr" class="btn btn-secondary btn-lg hidden">对无字幕 / 失败项下载转文字</button>
+        </div>
+      </section>
+
+      <!-- 批量执行实时总进度 -->
+      <section id="batchProgressCard" class="progress-card hidden">
+        <div class="progress-head">
+          <div>
+            <span class="progress-tag" id="batchStateTag">运行中</span>
+            <span class="progress-msg" id="batchOverallMsg">正在准备...</span>
+          </div>
+          <div class="progress-right">
+            <span class="progress-pct" id="batchOverallPct">0%</span>
+            <button id="btnOpenBatchResultDir" class="btn btn-outline btn-sm">打开保存目录</button>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div id="batchOverallBar" class="progress-bar" style="width: 0%"></div>
+        </div>
+        <div class="batch-stats-row" id="batchStatsRow"></div>
+        <div id="batchCurrentDetail" class="batch-current-detail hidden"></div>
+      </section>
+
+      <!-- UP 主投稿视频列表 -->
+      <section id="upVideosCard" class="section-card hidden">
+        <div class="up-table-toolbar">
+          <div class="tool-buttons">
+            <button id="btnSelectAllVideos" class="btn btn-outline btn-sm">全选当前</button>
+            <button id="btnDeselectAllVideos" class="btn btn-ghost btn-sm">取消全选</button>
+            <button id="btnInvertVideos" class="btn btn-ghost btn-sm">反选</button>
+          </div>
+          <div class="search-wrap" style="max-width: 320px;">
+            <input id="upLocalFilter" type="text" placeholder="在已拉取视频中按标题 / BV号筛选..." />
+            <span id="upFilterCount" class="search-count hidden"></span>
+          </div>
+        </div>
+
+        <div class="up-table-wrap">
+          <table class="up-table">
+            <thead>
+              <tr>
+                <th style="width: 42px;"><input type="checkbox" id="chkTableMaster" /></th>
+                <th style="width: 48px;">#</th>
+                <th>视频标题</th>
+                <th style="width: 132px;">BV号</th>
+                <th style="width: 102px;">发布日期</th>
+                <th style="width: 72px;">时长</th>
+                <th style="width: 82px;">播放量</th>
+                <th style="width: 220px;">状态 / 结果</th>
+              </tr>
+            </thead>
+            <tbody id="upVideosTbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- 已保存记录侧边抽屉 -->
+  <div id="historyDrawerBackdrop" class="drawer-backdrop hidden"></div>
+  <aside id="historyDrawer" class="drawer hidden">
+    <div class="drawer-header">
+      <div>
+        <h3>已保存的笔记</h3>
+        <p id="drawerSaveDir" class="muted-text small-path"></p>
+      </div>
+      <div class="drawer-actions">
+        <button id="btnOpenFolder" class="btn btn-outline btn-sm">打开文件夹</button>
+        <button id="btnCloseHistory" class="btn btn-ghost btn-sm">&times;</button>
+      </div>
+    </div>
+    <div class="drawer-search">
+      <input id="historySearch" type="text" placeholder="按标题 / BV号 / UP主筛选..." />
+    </div>
+    <div id="historyList" class="history-list"></div>
+  </aside>
+
+  <!-- 历史笔记预览弹窗 -->
+  <div id="noteModal" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="noteModalTitle">笔记预览</h3>
+        <div class="modal-header-actions">
+          <button id="btnCopyNoteContent" class="btn btn-outline btn-sm">复制全文</button>
+          <button id="btnCloseNoteModal" class="btn btn-ghost btn-sm">&times;</button>
+        </div>
+      </div>
+      <div id="noteModalBody" class="modal-body markdown-body"></div>
+    </div>
+  </div>
+
+  <!-- 设置弹窗 -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal modal-md">
+      <div class="modal-header">
+        <h3>程序设置</h3>
+        <button id="btnCloseSettings" class="btn btn-ghost btn-sm">&times;</button>
+      </div>
+
+      <div class="modal-tabs">
+        <button class="tab-btn active" data-tab="tabBili">B站登录</button>
+        <button class="tab-btn" data-tab="tabLlm">AI 总结模型</button>
+        <button class="tab-btn" data-tab="tabAsr">下载转文字 &amp; 保存</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Tab 1: B站登录 -->
+        <div id="tabBili" class="tab-pane active">
+          <div class="setting-info-box">
+            <strong>为什么需要登录 B 站？</strong>
+            <p>B 站现行接口要求登录态（SESSDATA）才能返回视频的 AI 字幕和部分 CC 字幕。你的 Cookie 仅保存在本机 <code>config.json</code> 中，不会上传至任何第三方。</p>
+          </div>
+
+          <div class="bili-login-status-card">
+            <div>
+              <div class="label-sm">当前状态</div>
+              <div id="settingsBiliStatus" class="status-val">未登录</div>
+            </div>
+            <button id="btnClearBiliCookie" class="btn btn-danger-ghost btn-sm hidden">退出 / 清除登录</button>
+          </div>
+
+          <div class="qr-section">
+            <div class="qr-head">
+              <h4>方式一：手机 B 站扫码登录（推荐）</h4>
+              <button id="btnGenQr" class="btn btn-primary btn-sm">生成登录二维码</button>
+            </div>
+            <div id="qrBox" class="qr-box hidden">
+              <img id="qrImage" src="" alt="B站登录二维码" />
+              <p id="qrStatusMsg" class="qr-msg">请使用手机 B 站扫码</p>
+            </div>
+          </div>
+
+          <div class="form-divider"></div>
+
+          <div class="form-group">
+            <label for="inputBiliCookie">方式二：手动粘贴 Cookie 或 SESSDATA</label>
+            <input
+              id="inputBiliCookie"
+              type="password"
+              placeholder="粘贴 SESSDATA=... 或完整 Cookie（留空保存则保持现有配置）"
+            />
+            <small id="biliCookieHint" class="form-hint"></small>
+          </div>
+        </div>
+
+        <!-- Tab 2: AI 总结模型 -->
+        <div id="tabLlm" class="tab-pane hidden">
+          <div class="form-group">
+            <label for="selectLlmProvider">服务商预设（OpenAI 兼容接口）</label>
+            <select id="selectLlmProvider"></select>
+          </div>
+          <div class="form-group">
+            <label for="inputLlmBaseUrl">API Base URL</label>
+            <input id="inputLlmBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" />
+          </div>
+          <div class="form-group">
+            <label for="inputLlmModel">模型名称 (Model)</label>
+            <input id="inputLlmModel" type="text" placeholder="deepseek-chat" />
+          </div>
+          <div class="form-group">
+            <label for="inputLlmApiKey">API Key</label>
+            <input id="inputLlmApiKey" type="password" placeholder="sk-...（Ollama 本地模型可留空）" />
+            <small id="llmKeyHint" class="form-hint"></small>
+          </div>
+          <div class="form-row-inline">
+            <div class="form-group flex-1">
+              <label for="inputLlmTemp">温度 (Temperature)：<span id="llmTempVal">0.3</span></label>
+              <input id="inputLlmTemp" type="range" min="0" max="1.2" step="0.1" value="0.3" />
+            </div>
+            <button id="btnTestLlm" class="btn btn-outline btn-sm">测试连接</button>
+          </div>
+          <div id="llmTestResult" class="test-result hidden"></div>
+        </div>
+
+        <!-- Tab 3: 下载转文字 & 保存 -->
+        <div id="tabAsr" class="tab-pane hidden">
+          <div class="cap-grid" id="capGrid"></div>
+
+          <div class="form-group">
+            <label for="selectAsrMode">音频转文字引擎</label>
+            <select id="selectAsrMode">
+              <option value="local">本地 faster-whisper（免费离线，支持 GPU/CPU）</option>
+              <option value="cloud">云端 ASR API（极速，无需下载本地模型）</option>
+            </select>
+          </div>
+
+          <div id="asrLocalFields">
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="selectWhisperModel">Whisper 模型规格</label>
+                <select id="selectWhisperModel">
+                  <option value="tiny">tiny（最快，精度一般）</option>
+                  <option value="base">base（较快，日常够用）</option>
+                  <option value="small">small（推荐：中文精度与速度均衡）</option>
+                  <option value="medium">medium（高精度，较慢）</option>
+                  <option value="large-v3-turbo">large-v3-turbo（极高精度，建议 GPU）</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="selectWhisperDevice">运行设备</label>
+                <select id="selectWhisperDevice">
+                  <option value="auto">自动（优先 CUDA GPU，失败回退 CPU）</option>
+                  <option value="cuda">强制 CUDA GPU</option>
+                  <option value="cpu">仅使用 CPU (int8)</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="selectWhisperLang">识别语言</label>
+                <select id="selectWhisperLang">
+                  <option value="zh">中文（简体）</option>
+                  <option value="auto">自动检测</option>
+                  <option value="en">英文</option>
+                  <option value="ja">日文</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="inputHfEndpoint">模型下载镜像 (HF_ENDPOINT)</label>
+                <input id="inputHfEndpoint" type="text" placeholder="https://hf-mirror.com" />
+              </div>
+            </div>
+          </div>
+
+          <div id="asrCloudFields" class="hidden">
+            <div class="form-group">
+              <label for="selectAsrCloudProvider">云端 ASR 服务商预设</label>
+              <select id="selectAsrCloudProvider"></select>
+            </div>
+            <div class="form-group">
+              <label for="inputAsrCloudBaseUrl">ASR API Base URL</label>
+              <input id="inputAsrCloudBaseUrl" type="text" placeholder="https://api.groq.com/openai/v1" />
+            </div>
+            <div class="form-group">
+              <label for="inputAsrCloudModel">ASR 模型名称</label>
+              <input id="inputAsrCloudModel" type="text" placeholder="whisper-large-v3-turbo" />
+            </div>
+            <div class="form-group">
+              <label for="inputAsrCloudKey">ASR API Key</label>
+              <input id="inputAsrCloudKey" type="password" placeholder="输入云端 ASR Key（留空保留现有）" />
+              <small id="asrCloudKeyHint" class="form-hint"></small>
+            </div>
+          </div>
+
+          <div class="form-divider"></div>
+
+          <div class="form-group">
+            <label for="inputSaveDir">本地笔记保存目录</label>
+            <input id="inputSaveDir" type="text" />
+            <small class="form-hint">支持任意本地路径，例如你的 Obsidian 笔记库文件夹</small>
+          </div>
+          <label class="checkbox-label">
+            <input type="checkbox" id="chkAutoSave" />
+            <span>点击「AI 总结」完成后也自动保存 Markdown（点「总结并保存」始终自动保存）</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="btnCancelSettings" class="btn btn-ghost">取消</button>
+        <button id="btnSaveSettings" class="btn btn-primary">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全局轻提示 -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

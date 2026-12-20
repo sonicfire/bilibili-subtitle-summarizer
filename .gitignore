@@ -1,0 +1,30 @@
+# 本地配置文件（含 B 站 Cookie、AI API Key 等敏感信息，严禁提交）
+config.json
+.env
+.env.*
+
+# 运行产物与临时目录
+saved/
+.tmp/
+*.mp3
+*.m4s
+*.m4a
+*.wav
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
