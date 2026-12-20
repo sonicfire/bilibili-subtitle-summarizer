@@ -169,6 +169,8 @@ class BatchJob:
     current_progress: float = 0.0
     current_message: str = ""
     index_path: str = ""
+    warning: str = ""
+    is_login: bool | None = None
     error: str = ""
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
@@ -219,6 +221,8 @@ class BatchJob:
                 "message": self.current_message,
             },
             "index_path": self.index_path,
+            "warning": self.warning,
+            "is_login": self.is_login,
             "error": self.error,
             "items": self.items,
         }
@@ -325,6 +329,17 @@ class BatchManager:
             cfg = load_config()
             cookie_str = cfg.get("bilibili_cookie", "")
             bili = BilibiliClient(cookie_str=cookie_str)
+            if job.mode in ("subtitle_first_fallback", "subtitle_only"):
+                try:
+                    login_state = bili.check_login_status()
+                    job.is_login = bool(login_state.get("is_login"))
+                except Exception:
+                    job.is_login = bool(bili.cookies.get("SESSDATA"))
+                if not job.is_login:
+                    job.warning = (
+                        "当前未登录 B 站（或 Cookie 已失效），B 站接口不会返回 AI 字幕，"
+                        "请在右上角「设置 → B站登录」扫码登录后重新运行。"
+                    )
             existing_bvids = find_existing_bvids(job.save_dir) if job.skip_existing else set()
 
             total = len(job.items)
@@ -424,19 +439,28 @@ class BatchManager:
             job.current_message = "正在请求 B 站原生 CC/AI 字幕..."
             job.updated_at = time.time()
 
-            res = bili.fetch_subtitles(bvid)
+            res = bili.fetch_subtitles(bvid, skip_login_check=True)
             video_dict = res["video"]
             if res.get("has_subtitles") and res.get("segments"):
                 segments = res["segments"]
                 source = res.get("source") or "B站原生字幕"
                 method = "native"
                 job.current_progress = 70.0 if job.do_summarize else 90.0
-            elif job.mode == "subtitle_only":
-                item["status"] = "skipped_no_sub"
-                hint = "（未登录B站可能无法读AI字幕）" if res.get("need_login_hint") else ""
-                item["message"] = f"无原生字幕，已跳过{hint}"
-                job.current_progress = 100.0
-                return
+            else:
+                if res.get("need_login_hint") and not job.warning:
+                    job.is_login = res.get("is_login")
+                    job.warning = (
+                        "检测到 B 站登录态失效或未登录，部分/全部 AI 字幕无法读取，"
+                        "请在右上角「设置 → B站登录」扫码登录后重试。"
+                    )
+                if job.mode == "subtitle_only":
+                    item["status"] = "skipped_no_sub"
+                    if res.get("need_login_hint"):
+                        item["message"] = "未登录B站或登录态失效，无法读取AI字幕"
+                    else:
+                        item["message"] = "无原生字幕，已跳过"
+                    job.current_progress = 100.0
+                    return
 
         # 第二步：无原生字幕且允许兜底，或模式为 transcribe_all -> 下载音频并转文字
         if not segments:

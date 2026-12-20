@@ -1600,6 +1600,16 @@ async function startBatchProcessing(customVideos = null, forcedMode = null) {
   const mode = forcedMode || (modeRadio ? modeRadio.value : "subtitle_first_fallback");
   const saveDir = $("batchSaveDir").value.trim();
 
+  if (mode !== "transcribe_all" && (!state.biliLogin || !state.biliLogin.is_login)) {
+    const tip = mode === "subtitle_only"
+      ? "当前未登录 B 站，B 站会隐藏 AI 字幕（可能导致大量视频显示无原生字幕）。\n\n点击「取消」去扫码登录，点击「确定」仍要继续未登录提取。"
+      : "当前未登录 B 站，无法读取 AI 字幕，将导致大量本有字幕的视频被误判并下载音频转文字。\n\n点击「取消」去扫码登录，点击「确定」仍要继续。";
+    if (!confirm(tip)) {
+      openSettings("tabBili");
+      return;
+    }
+  }
+
   hideUpNotice();
   clearInterval(state.batchTimer);
 
@@ -1659,6 +1669,12 @@ async function pollBatchStatus() {
     $("batchOverallMsg").textContent = job.message || "";
     $("batchOverallPct").textContent = `${Math.round(job.overall_progress || 0)}%`;
     $("batchOverallBar").style.width = `${Math.min(100, Math.max(0, job.overall_progress || 0))}%`;
+
+    if (job.warning) {
+      showUpNotice("warning", "B站登录状态提醒", job.warning, [
+        { label: "B站扫码登录", cls: "btn-primary", onClick: () => openSettings("tabBili") },
+      ]);
+    }
 
     const st = job.stats || {};
     $("batchStatsRow").innerHTML = `

@@ -552,9 +552,20 @@ class BilibiliClient:
             params["aid"] = aid
 
         with self._new_client() as client:
-            resp = client.get("https://api.bilibili.com/x/web-interface/view", params=params)
-            resp.raise_for_status()
-            payload = resp.json()
+            payload: dict[str, Any] = {}
+            for retry in range(3):
+                resp = client.get("https://api.bilibili.com/x/web-interface/view", params=params)
+                if resp.status_code == 412:
+                    if retry == 2:
+                        raise BilibiliError("获取视频信息触发 B 站风控 (HTTP 412)，请稍后重试。")
+                    time.sleep(1.5 * (retry + 1))
+                    continue
+                resp.raise_for_status()
+                payload = resp.json()
+                if payload.get("code") == -799 and retry < 2:
+                    time.sleep(2.0 * (retry + 1))
+                    continue
+                break
 
         if payload.get("code") != 0:
             msg = payload.get("message") or "获取视频信息失败"
@@ -608,6 +619,7 @@ class BilibiliClient:
         raw_input: str,
         page: int | None = None,
         preferred_lan: str | None = None,
+        skip_login_check: bool = False,
     ) -> dict[str, Any]:
         """优先提取 B 站原生 CC / AI 字幕。
 
@@ -615,22 +627,33 @@ class BilibiliClient:
             包含 video、is_login、need_login_hint、tracks、selected_track、segments 的字典。
         """
         video = self.get_video_info(raw_input, page=page)
-        login_info = self.check_login_status()
+        login_info = {"is_login": bool(self.cookies.get("SESSDATA"))} if skip_login_check else self.check_login_status()
 
         with self._new_client() as client:
             img_key, sub_key = self._get_wbi_keys(client)
-            signed_params = self._sign_wbi(
-                {"bvid": video.bvid, "cid": video.cid},
-                img_key,
-                sub_key,
-            )
-            resp = client.get(
-                "https://api.bilibili.com/x/player/wbi/v2",
-                params=signed_params,
-                headers=self._headers(referer=video.url),
-            )
-            resp.raise_for_status()
-            payload = resp.json()
+            payload: dict[str, Any] = {}
+            for retry in range(3):
+                signed_params = self._sign_wbi(
+                    {"bvid": video.bvid, "cid": video.cid},
+                    img_key,
+                    sub_key,
+                )
+                resp = client.get(
+                    "https://api.bilibili.com/x/player/wbi/v2",
+                    params=signed_params,
+                    headers=self._headers(referer=video.url),
+                )
+                if resp.status_code == 412:
+                    if retry == 2:
+                        raise BilibiliError("请求字幕接口触发 B 站风控 (HTTP 412)，请稍后重试。")
+                    time.sleep(1.5 * (retry + 1))
+                    continue
+                resp.raise_for_status()
+                payload = resp.json()
+                if payload.get("code") == -799 and retry < 2:
+                    time.sleep(2.0 * (retry + 1))
+                    continue
+                break
 
             if payload.get("code") != 0:
                 # 尝试回退旧接口 /x/player/v2
@@ -648,6 +671,11 @@ class BilibiliClient:
                 )
 
             data = payload.get("data") or {}
+            # 优先使用字幕接口自身返回的 login_mid 判断实际生效的登录态
+            if "login_mid" in data:
+                real_is_login = bool(data.get("login_mid"))
+            else:
+                real_is_login = bool(login_info["is_login"])
             sub_block = data.get("subtitle") or {}
             raw_subs = sub_block.get("subtitles") or []
             need_login_subtitle = bool(data.get("need_login_subtitle"))
@@ -675,8 +703,8 @@ class BilibiliClient:
                 return {
                     "video": video.to_dict(),
                     "has_subtitles": False,
-                    "is_login": login_info["is_login"],
-                    "need_login_hint": (not login_info["is_login"]) or need_login_subtitle,
+                    "is_login": real_is_login,
+                    "need_login_hint": (not real_is_login) or need_login_subtitle,
                     "tracks": [],
                     "selected_track": None,
                     "segments": [],
@@ -689,7 +717,7 @@ class BilibiliClient:
         return {
             "video": video.to_dict(),
             "has_subtitles": len(segments) > 0,
-            "is_login": login_info["is_login"],
+            "is_login": real_is_login,
             "need_login_hint": False,
             "tracks": tracks,
             "selected_track": selected,
